@@ -477,12 +477,21 @@ def take_screenshots(charts):
                 if i == 0:
                     # Did the login work? If not, charts open without your indicators.
                     try:
-                        authed = page.evaluate("() => window.is_authenticated")
+                        authed = page.evaluate("() => window.is_authenticated ?? (window.user ? !!window.user.username : null)")
                     except Exception:
                         authed = None
-                    if authed is False:
-                        tg_text("⚠️ TradingView login expired — charts are without your "
-                                "indicators. Update TV_SESSIONID / TV_SESSIONID_SIGN in GitHub Secrets.")
+                    expired = authed is False or (studies == 0 and not ONLY_STUDIES)
+                    print(f"::notice::login check: authed={authed} studies={studies} expired={expired}")
+                    # warn the owner; on the schedule only once an hour, so it doesn't spam
+                    if expired and (FORCE or datetime.now(ZoneInfo(TZ_NAME)).minute < 15):
+                        tg_owner("⚠️ Сессия TradingView закончилась — графики приходят без твоих индикаторов.\n\n"
+                                 "Как починить (2 минуты):\n"
+                                 "1) В Chrome открой tradingview.com (вход должен быть активен)\n"
+                                 "2) F12 → Application → Cookies → https://www.tradingview.com\n"
+                                 "3) Скопируй значения sessionid и sessionid_sign\n"
+                                 "4) Вставь их в GitHub → tv-to-telegram → Settings → Secrets → Actions:\n"
+                                 "   TV_SESSIONID и TV_SESSIONID_SIGN (кнопка ✏️ Update)\n"
+                                 "Не нажимай «Выйти» в TradingView после этого — выход убивает сессию.")
                 label = chart["symbol"] or title.split(" ")[0]
                 results.append((out, label, chart["interval"] + (" · " + chart["tag"] if chart.get("tag") else "")))
             except Exception as e:
@@ -499,6 +508,15 @@ def pretty_interval(iv):
         n = int(iv)
         return f"{n // 60}h" if n % 60 == 0 and n >= 60 else f"{n}m"
     return iv
+
+
+def tg_owner(text):
+    """Service messages always go to the owner's chat (TG_CHAT_ID), not to whoever asked."""
+    owner = env("TG_CHAT_ID", "") or TG_CHAT_ID
+    try:
+        requests.post(f"{TG_API}/sendMessage", data={"chat_id": owner, "text": text}, timeout=30)
+    except Exception as e:
+        print(f"::warning::owner message failed: {e}")
 
 
 def tg_text(text):
